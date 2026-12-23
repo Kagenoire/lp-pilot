@@ -43,7 +43,7 @@ const capital = () => rate() ? S.settings.capRp / rate() : 0.5;
 const rp = x => (x < 0 ? '-' : '') + 'Rp' + nf(Math.round(Math.abs(x) * rate() / 100) * 100);
 const hari = H => H + ' hari';
 const jam = t => new Date(t).toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const price = x => x >= 1 ? nf(x, x >= 100 ? 2 : 4) : Number(x.toPrecision(5)).toLocaleString('id-ID', { maximumFractionDigits: 12 });
+const price = x => Number(x.toPrecision(5)).toLocaleString('en-US', { maximumFractionDigits: 12, useGrouping: false });   // titik, sesuai kolom isian Meteora
 const sol = x => nf(x, 2) + ' SOL';
 const sg = x => (x > 0.0005 ? 'pos' : x < -0.0005 ? 'neg' : '');
 function ago(t) {
@@ -143,7 +143,7 @@ function judge(P, H) {
   const ev = M.evaluate(P, H, { cap: capital() }); if (!ev) return { P, ev: null, why: 'Riwayat harga kurang dari 14 hari.' };
   if (!ev.best) return { P, ev, why: 'Bin pool ini terlalu rapat, sewa posisinya memakan modalmu.' };
   const b = ev.best, mean = b.sim.mean + bias(H) - (P.newBins ? P.newBins * M.BIN_ARRAY / b.alloc : 0);
-  const why = ev.label === 'hindari' ? 'Tanda bahaya pada token.' : !ev.wReal ? 'Bin on-chain belum terbaca, jadi bagian fee tidak diketahui.' : P.newBins ? 'Perlu membuat bin baru yang biayanya hangus.' : 'Fee tidak cukup menutup risiko gerak harga dan biaya.';
+  const why = ev.label === 'hindari' ? 'Tanda bahaya pada token.' : !ev.wReal ? 'Data blockchain belum terbaca, jadi fee-nya tidak bisa dihitung.' : P.newBins ? 'Perlu membuat bin baru yang biayanya hangus.' : 'Uang masuknya lebih kecil dari uang keluarnya.';
   return { P, ev, mean, ok: ev.label !== 'hindari' && ev.wReal && mean > MIN_EDGE, why };
 }
 const sortSig = a => a.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0) || (y.ev && y.ev.best ? y.mean : -9) - (x.ev && x.ev.best ? x.mean : -9));
@@ -191,25 +191,47 @@ const rawRange = (P, pn) => P.inv ? [1 / (P.price * pn.ph), 1 / (P.price * pn.pl
 const rngTxt = x => x.strat === 'bidask' ? '-' + x.half + '% sampai 0%' : '-' + x.half + '% sampai +' + x.half + '%';
 
 function stepsHTML(r) {
-  const { P, ev } = r, b = ev.best, pn = b.plan, [lo, hi] = rawRange(P, pn), base = P.s.measure === 'base', need = [];
-  const usdc = P.s.usdq || base;
-  if (pn.strat === 'bidask') { if (usdc) need.push('Tukar <b>' + sol(b.alloc) + '</b> ke ' + esc(P.oth.symbol) + ' dulu lewat Swap.'); }
-  else if (P.s.usdq) need.push('Tukar setengah ke ' + esc(P.oth.symbol) + ' dan setengah ke ' + esc(P.tgt.symbol) + ' dulu lewat Swap.');
-  else need.push('Tukar setengahnya (<b>' + sol(b.alloc / 2) + '</b>) ke ' + esc(base ? P.oth.symbol : P.tgt.symbol) + ' dulu lewat Swap.');
-  return '<ol class="steps"><li>Buka pool <b>' + esc(P.name) + '</b>, bin step ' + P.s.binStep + ', fee ' + nf(P.feeBase, 2) + '%.</li>' + need.map(x => '<li>' + x + '</li>').join('') +
-    '<li>Pilih strategi <b>' + E.STRATS[pn.strat].name + '</b>' + (pn.strat === 'bidask' ? ', matikan Auto-Fill, dan isi sisi ' + esc(P.oth.symbol) + ' saja' : '') + '.</li>' +
-    '<li>Min price <b class="num">' + price(lo) + '</b>, max price <b class="num">' + price(hi) + '</b> (' + rngTxt(pn) + ', sekitar ' + nf(b.nb) + ' bin).</li>' +
-    '<li>Pasang total <b class="num">' + sol(b.alloc) + '</b>, sekitar <b class="num">' + rp(b.alloc) + '</b>. Sediakan juga ' + nf(b.rent, 3) + ' SOL untuk sewa posisi, kembali saat ditutup.</li>' +
-    '<li>Kalau ada biaya bertuliskan Non-Refundable, batalkan.</li>' +
-    '<li>Ambil fee dan tutup posisi <b>' + esc(jam(Date.now() + ev.H * DAY)) + '</b>. Tutup lebih cepat hanya kalau TVL pool anjlok lebih dari 40%.</li></ol>';
+  const { P, ev } = r, b = ev.best, pn = b.plan, [lo, hi] = rawRange(P, pn), base = P.s.measure === 'base', q = esc(P.oth.symbol), one = pn.strat === 'bidask', need = [];
+  if (one) { if (P.s.usdq || base) need.push('Tukar <b>' + sol(b.alloc) + '</b> jadi ' + q + ' dulu lewat Swap.'); }
+  else if (P.s.usdq) need.push('Tukar <b>' + sol(b.alloc) + '</b>: setengah jadi ' + q + ', setengah jadi ' + esc(P.tgt.symbol) + '.');
+  else need.push('Tukar setengahnya, <b>' + sol(b.alloc / 2) + '</b>, jadi ' + (base ? q : esc(P.tgt.symbol)) + ' dulu lewat Swap.');
+  return '<ol class="steps"><li>Buka Meteora lewat tombol di bawah. Pastikan tulisannya <b>' + esc(P.name) + '</b> dan bin step ' + P.s.binStep + '.</li>' + need.map(x => '<li>' + x + '</li>').join('') +
+    '<li>Tekan <b>Create Position</b>.</li>' +
+    '<li>' + (one ? 'Matikan <b>Auto-Fill</b>, lalu isi kolom ' + q + ' saja' : 'Biarkan <b>Auto-Fill</b> menyala, lalu isi') + '. Totalnya <b class="num">' + sol(b.alloc) + '</b>, sekitar <b class="num">' + rp(b.alloc) + '</b>.</li>' +
+    '<li>Pilih <b>' + E.STRATS[pn.strat].name + '</b>.</li>' +
+    '<li>Isi Min price <b class="num">' + price(lo) + '</b> dan Max price <b class="num">' + price(hi) + '</b>.</li>' +
+    '<li>Tekan <b>Show cost details</b>. Uang jaminan sekitar ' + nf(b.rent, 3) + ' SOL itu wajar dan nanti balik. Kalau ada tulisan <b>Non-Refundable</b>, batalkan.</li>' +
+    '<li>Tekan <b>Add Liquidity</b>.</li>' +
+    '<li><b>' + esc(jam(Date.now() + ev.H * DAY)) + '</b>: buka lagi, pilih posisimu, tekan <b>' + (b.nb <= 250 ? 'Zap Out' : 'Withdraw and Close') + '</b>. Selesai.</li></ol>';
 }
 function estHTML(r) {
-  const s = r.ev.best.sim, a = r.ev.best.alloc, adj = r.mean - s.mean, cell = (t, x) => '<span><i>' + t + '</i><b class="num ' + sg(x) + '">' + pct(x) + '</b><small class="num">' + rp(x * a) + '</small></span>';
-  return '<div class="pick-stats">' + cell('Buruk (1 dari 10)', s.p10 + adj) + cell('Rata-rata', r.mean) + cell('Bagus (1 dari 10)', s.p90 + adj) + '</div><p class="hint">Peluang untung ' + nf(s.pWin * 100) + '% dalam ' + hari(r.ev.H) + ', sudah dipotong biaya swap dan transaksi. Dihitung dalam SOL.</p>';
+  const s = r.ev.best.sim, a = r.ev.best.alloc, adj = r.mean - s.mean, cell = (t, x) => '<span><i>' + t + '</i><b class="num ' + sg(x) + '">' + (x > 0 ? '+' : '') + rp(x * a) + '</b><small class="num">' + pct(x) + '</small></span>', w = Math.round(s.pWin * 100);
+  return '<div class="pick-stats">' + cell('Kalau apes', s.p10 + adj) + cell('Rata-rata', r.mean) + cell('Kalau mujur', s.p90 + adj) + '</div><p class="hint">Dari ' + rp(a) + ' yang dipasang selama ' + hari(r.ev.H) + '. Kalau dicoba 100 kali, kira-kira ' + w + ' kali untung dan ' + (100 - w) + ' kali rugi.</p>';
+}
+/* alasan dalam bahasa sehari-hari: uang masuk lawan uang keluar */
+const cash = r => { const b = r.ev.best, fee = b.sim.fee * b.alloc, net = r.mean * b.alloc; return { fee, net, out: Math.max(0, fee - net) }; };
+const SHAPE = {
+  spot: 'Modalmu dibagi rata di semua harga dalam batas. Paling gampang dan paling tahan goyang.',
+  curve: 'Modalmu ditumpuk dekat harga sekarang. Fee lebih banyak kalau harga anteng, tapi cepat berhenti kalau harga lari.',
+  bidask: 'Uangmu baru dipakai beli kalau harga turun, pelan-pelan. Kalau harga naik terus, uangmu utuh tapi tidak dapat fee.'
+};
+function whyHTML(r) {
+  const c = cash(r), f = r.ev.fc, pn = r.ev.best.plan;
+  return '<h4>Kenapa?</h4><ul class="ex"><li><b>Uang masuk:</b> ongkos tukar (fee) kira-kira ' + rp(c.fee) + '.</li><li><b>Uang keluar:</b> rugi karena harga bergerak, jaga-jaga koin kabur, dan ongkos transaksi, kira-kira ' + rp(c.out) + '.</li><li><b>Sisanya:</b> ' + (c.net > 0 ? 'untung' : 'rugi') + ' kira-kira ' + rp(Math.abs(c.net)) + (r.ok ? ', jadi layak dicoba.' : ', jadi belum layak.') + '</li>' +
+    (r.ev.wReal ? '' : '<li>Angka fee di atas masih tebakan karena data blockchain gagal dibaca.</li>') +
+    (f.spike > 1.6 ? '<li>Pool ini lagi ramai mendadak, ' + nf(f.spike, 1) + ' kali biasanya. Ramai begini cepat sepi, jadi fee-nya sudah dihitung lebih kecil.</li>' : '') +
+    '<li>Harganya biasa naik turun sekitar ' + nf(f.sig * 100, 0) + '% sehari. Makanya batas harganya ' + rngTxt(pn) + '.</li><li><b>' + E.STRATS[pn.strat].name + ':</b> ' + SHAPE[pn.strat] + '</li></ul>';
+}
+function advice(r) {
+  const d = S.log.filter(l => l.status === 'done' && !l.manual && l.pred.p90 != null), y = d.length ? score(d).yes : null;
+  if (!r || !r.ok) return 'Diam dulu. Uangmu lebih aman tidak dipakai. Cek lagi besok.';
+  if (d.length < 30) return 'Tekan <b>Coba latihan</b>. Tidak pakai uang, dan hasilnya dihitung sendiri oleh aplikasi. Uang asli nanti saja, setelah ada 30 hasil di tab Akurasi (sekarang ' + d.length + ').';
+  return y && y.m > 0 ? 'Rapor aplikasi sejauh ini untung. Kalau mau uang asli, pasang sekecil mungkin dulu dan pakai uang yang siap hilang.' : 'Rapor aplikasi belum untung. Latihan saja dulu, jangan uang asli.';
 }
 function renderSig() {
   const H = S.settings.H, R = sigRes && sigRes.H === H ? sigRes : null, items = R ? R.items.filter(r => r.ev && r.ev.best) : [], old = !R && S.sig && S.sig.H === H ? S.sig : null;
   let h = '';
+  if (!S.taught) h += '<div class="panel"><h3>Baru pertama pakai?</h3><p class="note">Baca dulu 2 menit. Dijelaskan dari nol, tanpa istilah susah.</p><button class="btn" data-act="guide">Ajari dari nol</button></div>';
   if (S.notice) h += '<div class="panel"><h3>Aplikasi diperbarui</h3><p class="note">' + esc(S.notice) + '</p><button class="btn small" data-act="notice-ok">Mengerti</button></div>';
   h += '<div class="panel"><div class="grid"><label class="f"><span class="lab">Modal (Rp)</span><input id="cap-rp" type="text" inputmode="numeric" autocomplete="off" value="' + nf(S.settings.capRp) + '"></label>' +
     '<div class="f"><span class="lab">Lama posisi</span><div class="seg" role="group" aria-label="Lama posisi">' + M.HS.map(x => '<button type="button" data-act="hz" data-h="' + x + '" aria-pressed="' + (x === H) + '">' + hari(x) + '</button>').join('') + '</div></div></div>' +
@@ -217,8 +239,8 @@ function renderSig() {
     '<button class="btn primary" data-act="scan"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Sedang memindai…' : 'Cari sinyal sekarang') + '</button><p class="hint" id="scan-status" role="status"></p></div>';
   if (R) {
     const top = items[0];
-    if (top && top.ok) h += '<div class="panel verdict yes"><h3>Layak dicoba: ' + esc(top.P.name) + '</h3><div class="row"><span>' + rug(top.ev.label) + '</span><span class="hint">' + esc(ago(R.t)) + '</span></div>' + estHTML(top) + stepsHTML(top) + actionsHTML(top) + '</div>';
-    else h += '<div class="panel verdict no"><h3>Jangan masuk dulu</h3><p class="note">' + (R.bad > R.items.length / 2 ? 'Bin on-chain gagal dibaca, jadi bagian fee-mu tidak bisa dihitung. Isi RPC gratis dari Helius di Atur, lalu coba lagi.' : 'Dari ' + R.items.length + ' pool teratas, tidak ada yang fee-nya menutup risiko untuk ' + hari(H) + '. Menahan SOL juga keputusan.') + '</p></div>';
+    if (top && top.ok) h += '<div class="panel verdict yes"><h3>Layak dicoba: ' + esc(top.P.name) + '</h3><div class="row"><span>' + rug(top.ev.label) + '</span><span class="hint">' + esc(ago(R.t)) + '</span></div>' + '<p class="advice"><b>Saran:</b> ' + advice(top) + '</p>' + estHTML(top) + whyHTML(top) + actionsHTML(top) + '</div>';
+    else h += '<div class="panel verdict no"><h3>Jangan masuk dulu</h3><p class="note">' + (R.bad > R.items.length / 2 ? 'Bin on-chain gagal dibaca, jadi bagian fee-mu tidak bisa dihitung. Isi RPC gratis dari Helius di Atur, lalu coba lagi.' : 'Dari ' + R.items.length + ' pool teratas, tidak ada yang untungnya lebih besar dari ruginya untuk ' + hari(H) + '.' + (top ? ' Contoh ' + esc(top.P.name) + ': uang masuk kira-kira ' + rp(cash(top).fee) + ', uang keluar kira-kira ' + rp(cash(top).out) + '.' : '')) + '</p><p class="advice"><b>Saran:</b> ' + advice(null) + '</p></div>';
     const rest = top && top.ok ? items.slice(1) : items;
     if (rest.length) h += '<h4>' + (top && top.ok ? 'Pilihan lain' : 'Yang paling mendekati') + '</h4><ul class="picks">' + rest.slice(0, 10).map(r => pickHTML(compactSig(r))).join('') + '</ul>';
   } else if (old) h += '<h4>Hasil terakhir, ' + esc(ago(old.t)) + '</h4><p class="hint">Harga sudah bergerak. Pindai ulang sebelum memakai angkanya.</p><ul class="picks">' + old.items.slice(0, 6).map(pickHTML).join('') + '</ul>';
@@ -227,13 +249,14 @@ function renderSig() {
 function pickHTML(i) {
   return '<li><button class="pick" data-act="pick" data-addr="' + esc(i.addr) + '"><div class="pick-top"><span class="pname">' + esc(i.name) + '</span>' + rug(i.label) + '</div>' +
     '<div class="pick-mid">' + (i.ok ? '<b>Layak.</b> ' + E.STRATS[i.strat].name + ' ' + rngTxt(i) : 'Ditolak. ' + esc(i.why)) + '</div>' +
-    '<div class="pick-stats"><span><i>Buruk</i><b class="num ' + sg(i.p10) + '">' + pct(i.p10) + '</b></span><span><i>Rata-rata</i><b class="num ' + sg(i.mean) + '">' + pct(i.mean) + '</b></span><span><i>Peluang untung</i><b class="num">' + nf(i.pWin * 100) + '%</b></span></div></button></li>';
+    '<div class="pick-stats"><span><i>Kalau apes</i><b class="num ' + sg(i.p10) + '">' + pct(i.p10) + '</b></span><span><i>Rata-rata</i><b class="num ' + sg(i.mean) + '">' + pct(i.mean) + '</b></span><span><i>Peluang untung</i><b class="num">' + nf(i.pWin * 100) + '%</b></span></div></button></li>';
 }
-const actionsHTML = r => '<div class="actions"><a class="btn' + (r.ok ? ' primary' : '') + '" href="https://app.meteora.ag/dlmm/' + esc(r.P.addr) + '" target="_blank" rel="noopener">Buka di Meteora</a><button class="btn" data-act="log" data-k="latihan" data-addr="' + esc(r.P.addr) + '">Jalankan sebagai latihan</button>' + (r.ok ? '<button class="btn" data-act="log" data-k="nyata" data-addr="' + esc(r.P.addr) + '">Saya pasang uang asli</button>' : '') + '</div>';
+const actionsHTML = r => '<div class="actions"><button class="btn primary" data-act="log" data-k="latihan" data-addr="' + esc(r.P.addr) + '">Coba latihan (tanpa uang)</button></div>' +
+  (r.ok ? '<details><summary>Kalau pakai uang asli, ini langkahnya</summary>' + stepsHTML(r) + '<div class="actions"><a class="btn" href="https://app.meteora.ag/dlmm/' + esc(r.P.addr) + '" target="_blank" rel="noopener">Buka di Meteora</a><button class="btn" data-act="log" data-k="nyata" data-addr="' + esc(r.P.addr) + '">Saya sudah pasang uang asli</button></div></details>' : '');
 function openPool(addr) {
   const r = sigRes && sigRes.items.find(x => x.P.addr === addr); if (!r) { toast('Pindai ulang dulu supaya datanya terbaru.'); return; }
   const { P, ev } = r, b = ev.best, f = ev.fc, rep = M.replay(P, b.plan, ev.H, null), d = P.daily;
-  let h = '<div class="row">' + rug(ev.label) + '<span class="hint">' + (r.ok ? 'Layak dicoba' : '') + '</span></div>' + (r.ok ? '' : '<p class="alert">Ditolak. ' + esc(r.why) + ' Rencana di bawah hanya untuk latihan.</p>') + estHTML(r) + ladderSVG(b.plan) + stepsHTML(r) + actionsHTML(r);
+  let h = '<div class="row">' + rug(ev.label) + '<span class="hint">' + (r.ok ? 'Layak dicoba' : '') + '</span></div>' + (r.ok ? '' : '<p class="alert">Ditolak. ' + esc(r.why) + ' Boleh dipakai latihan saja.</p>') + estHTML(r) + whyHTML(r) + ladderSVG(b.plan) + actionsHTML(r);
   if (P.s.established && P.s.freeze === false && P.tgt.mint !== A.SOL) h += '<p class="alert">Penerbit token ini masih bisa membekukan token di dompetmu.</p>';
   h += '<h4>Dari mana angkanya</h4><dl class="kv"><div><dt>Fee pool 24 jam terakhir</dt><dd>' + E.fmtUSD(P.fees24) + '</dd></div><div><dt>Perkiraan fee per hari</dt><dd>' + E.fmtUSD(f.vol * P.feeEff / 100) + '</dd></div>' +
     '<div><dt>Gerak harga per hari</dt><dd>' + nf(f.sig * 100, 1) + '%</dd></div><div><dt>Peluang rug ' + hari(ev.H) + '</dt><dd>' + nf(ev.rug * 100, 1) + '%</dd></div>' +
@@ -642,6 +665,12 @@ async function netTest() {
   if (P) try { const r = await C.liquidityWidth(P, 0.04, rpc); rows.push(['Bin asli on-chain', 1, E.fmtUSD(r.usd) + ' likuiditas di sekitar harga SOL-USDC']); } catch (e) { rows.push(['Bin asli on-chain', 0, e.message + '. Isi RPC gratis dari Helius.']); }
   o.innerHTML = '<ul class="rows">' + rows.map(r => '<li class="fr"><span class="fn">' + r[0] + '</span><span></span><span class="pill ' + (r[1] ? 'ok' : 'bad') + '">' + (r[1] ? 'Baik' : 'Gagal') + '</span><span class="fnote">' + esc(r[2]) + '</span></li>').join('') + '</ul>';
 }
+const guideHTML = () => '<h4>LP itu apa?</h4><p>Bayangkan kamu buka lapak tukar uang. Di lapakmu ada dua macam uang: SOL dan koin lain. Tiap ada orang menukar, kamu dapat ongkos. Ongkos itu namanya <b>fee</b>.</p>' +
+  '<p><b>Bahayanya:</b> kalau harga koin lain itu jatuh, orang ramai-ramai menukar koin jatuh itu ke lapakmu dan membawa SOL-mu. Kamu pulang membawa koin yang sudah murah.</p><p>Jadi untungmu adalah <b>ongkos yang terkumpul, dikurangi rugi karena harga turun</b>. Aplikasi ini menghitung mana yang lebih besar.</p>' +
+  '<h4>Cara pakainya</h4><ol class="steps"><li>Buka tab <b>Sinyal</b>. Isi modal, pilih 3 hari, tekan <b>Cari sinyal sekarang</b>.</li><li>Lihat kotaknya. Hijau <b>Layak dicoba</b> artinya boleh dicoba. Kuning <b>Jangan masuk dulu</b> artinya diam saja.</li><li>Kalau hijau, tekan <b>Coba latihan</b>. Tidak ada uang yang dipakai.</li><li>Tunggu 3 hari, lalu buka aplikasi. Hasilnya muncul di tab <b>Posisi</b>.</li><li>Ulangi tiap hari sampai tab <b>Akurasi</b> punya 30 hasil.</li></ol>' +
+  '<h4>Kapan boleh uang asli?</h4><p>Kalau sudah ada 30 hasil, dan di tab Akurasi angka <b>Saat dibilang layak</b> warnanya hijau. Itu pun mulai dari jumlah kecil yang kamu rela hilang semua.</p>' +
+  '<h4>Arti kata</h4><dl class="words">' + [['Pool', 'Lapak tukarnya. SI-SOL berarti lapak tukar koin SI dengan SOL.'], ['Fee', 'Ongkos tukar yang masuk ke kamu.'], ['TVL', 'Total uang semua orang di lapak itu. Biasanya makin besar makin aman.'], ['Batas harga', 'Lapakmu cuma buka di antara harga ini. Kalau harga keluar batas, lapakmu tidak dapat ongkos sampai harganya balik.'], ['Spot', SHAPE.spot], ['Curve', SHAPE.curve], ['Bid-Ask', SHAPE.bidask], ['Rug', 'Pembuat koin kabur membawa uang. Harga koinnya jadi hampir nol.'], ['Kalau apes', 'Satu dari 10 kali, hasilnya sejelek ini atau lebih jelek.'], ['Uang jaminan', 'Dipegang jaringan Solana selama posisi terbuka. Balik saat posisi ditutup.']].map(x => '<div><dt>' + x[0] + '</dt><dd>' + x[1] + '</dd></div>').join('') + '</dl>' +
+  '<h4>Aturan aman</h4><ul class="ex"><li>Jangan pakai uang makan, uang kos, atau uang pinjaman.</li><li>Tutup posisi sesuai jamnya. Jangan nunggu "siapa tahu naik".</li><li>Jangan kasih seed phrase atau private key ke siapa pun, termasuk aplikasi ini.</li><li>Banyak hari hasilnya "Jangan masuk dulu". Itu bukan rusak, itu sedang menjaga uangmu.</li></ul><button class="btn primary" data-act="taught">Paham, mulai</button>';
 const howHTML = () => '<h4>Yang dihitung</h4><ul class="ex"><li><b>Fee.</b> Diperkirakan dari volume 24 jam, 3 hari, 7 hari, dan 30 hari, jadi lonjakan sehari tidak dianggap bertahan.</li><li><b>Gerak harga.</b> Dari harga tertinggi dan terendah harian selama 22 hari. Hari yang liar juga hari yang volumenya ramai, dan hubungan itu ikut dihitung.</li><li><b>Bagian fee-mu.</b> Aplikasi membaca isi bin di blockchain untuk melihat setebal apa LP lain di sekitar harga. Kalau gagal dibaca, pool tidak akan dibilang layak.</li><li><b>Hasil bersih.</b> 800 jalur harga per pool, 8 strategi, dikurangi biaya swap masuk, swap keluar, dan transaksi.</li><li><b>Belajar dari kesalahan.</b> Kalau rapor menunjukkan perkiraan terlalu manis, angka berikutnya otomatis diperketat.</li></ul>' +
   '<h4>Yang tidak diketahui</h4><ul class="ex"><li>Arah harga. Aplikasi menganggap naik dan turun sama mungkin.</li><li>Rug mendadak, peretasan, dan berita. Peluang rug hanya aturan kasar dari umur, TVL, holder, dan mint.</li><li>LP lain bisa menebalkan likuiditas setelah kamu masuk, dan bagianmu mengecil.</li><li>Harga SOL terhadap rupiah. Untung dalam SOL bisa tetap rugi dalam rupiah.</li><li>Data penyetelan hanya 72 hari dari pool yang masih hidup sampai sekarang.</li></ul>';
 
@@ -653,6 +682,8 @@ const ACT = {
   pick: b => openPool(b.dataset.addr),
   log: b => logPick(b.dataset.addr, b.dataset.k),
   walk: () => doWalk(),
+  guide: () => openSheet('Belajar dari nol', guideHTML()),
+  taught: () => { S.taught = true; save(); closeSheet(); go('sig'); },
   rep: async () => { const d = new Date(); R.y = d.getFullYear(); R.m = d.getMonth(); if (!R.bg) { let u = null; try { u = localStorage.getItem(BG); } catch (e) { } if (u) await repBg(u); } repShow(); },
   'rep-src': b => { R.src = b.dataset.k; repShow(); },
   'rep-nav': b => { const d = new Date(R.y, R.m + (+b.dataset.d), 1); if (d > new Date()) return; R.y = d.getFullYear(); R.m = d.getMonth(); repShow(); },
