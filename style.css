@@ -150,3 +150,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;font-siz
 details .actions{margin-top:14px}
 .words{margin:0;display:flex;flex-direction:column;gap:10px}
 .words dt{font-weight:700}.words dd{margin:0;color:var(--muted);font-size:14.5px}
+.pool{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+.sum{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.sum b{font-size:34px;font-weight:600;line-height:1.1}.sum span{color:var(--muted);font-size:14px}
+.mini{list-style:none;counter-reset:m;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mini li{counter-increment:m;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:2px}
+.mini li::before{content:counter(m);font:600 20px var(--font-mono);color:var(--accent)}
+.mini b{font-size:14.5px}.mini span{font-size:12.5px;color:var(--muted);line-height:1.35}
+.words div{display:flex;justify-content:space-between;gap:16px}.words dd{text-align:right}
+details .advice{margin-bottom:12px}
