@@ -16,24 +16,24 @@
 <div id="app">
   <header id="topbar">
     <div class="tb-in">
-      <div><p class="eyebrow">Pemandu LP · Meteora</p><h1 id="title">Beranda</h1></div>
+      <div><p class="eyebrow">Pemandu LP · Meteora</p><h1 id="title">Sinyal</h1></div>
       <span id="net" class="dot" role="img" aria-label="Status koneksi data"></span>
     </div>
   </header>
 
   <main>
-    <section data-view="home" aria-label="Beranda"><div id="home-body" class="stack"></div></section>
-    <section data-view="pools" aria-label="Pilih pool" hidden><div id="pools-body" class="stack"></div></section>
-    <section data-view="play" aria-label="Playground" hidden><div id="play-body" class="stack"></div></section>
-    <section data-view="learn" aria-label="Belajar" hidden><div id="learn-body" class="stack"></div></section>
+    <section data-view="sig" aria-label="Sinyal"><div id="sig-body" class="stack"></div></section>
+    <section data-view="meme" aria-label="Memecoin" hidden><div id="meme-body" class="stack"></div></section>
+    <section data-view="pos" aria-label="Posisi" hidden><div id="pos-body" class="stack"></div></section>
+    <section data-view="acc" aria-label="Akurasi" hidden><div id="acc-body" class="stack"></div></section>
     <section data-view="set" aria-label="Pengaturan" hidden><div id="set-body" class="stack"></div></section>
   </main>
 
   <nav id="nav" aria-label="Menu utama">
-    <button type="button" data-v="home" aria-current="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Beranda</span></button>
-    <button type="button" data-v="pools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Pool</span></button>
-    <button type="button" data-v="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg><span>Playground</span></button>
-    <button type="button" data-v="learn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg><span>Belajar</span></button>
+    <button type="button" data-v="sig" aria-current="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Sinyal</span></button>
+    <button type="button" data-v="meme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg><span>Memecoin</span></button>
+    <button type="button" data-v="pos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM9 7V4h6v3M4 13h16"/></svg><span>Posisi</span></button>
+    <button type="button" data-v="acc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg><span>Akurasi</span></button>
     <button type="button" data-v="set"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Atur</span></button>
   </nav>
 
@@ -47,6 +47,8 @@
 </div>
 <noscript>Aplikasi ini membutuhkan JavaScript.</noscript>
 <script src="engine.js"></script>
+<script src="model.js"></script>
+<script src="chain.js"></script>
 <script src="api.js"></script>
 <script src="app.js"></script>
 </body>
