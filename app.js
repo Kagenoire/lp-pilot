@@ -284,6 +284,7 @@ async function settle() {
 function renderPos() {
   const w = S.settings.wallet, ok = A.validAddr(w), wl = S.wallet; let h = '';
   const lat = S.log.filter(l => l.kind === 'latihan').slice().reverse();
+  h += '<button class="btn" data-act="rep">Laporan bulanan</button>';
   h += '<h4>Latihan</h4>';
   if (!lat.length) h += '<p class="note">Belum ada. Di tab Sinyal, tekan "Jalankan sebagai latihan". Tidak memakai uang, dan hasilnya dihitung dari harga asli.</p>';
   else h += '<ul class="rows">' + lat.slice(0, 20).map(l => {
@@ -340,6 +341,72 @@ function closeTracked(t, real, src) {
   if (t.snap) E.learnReal(S.learner, t.snap, clamp(real, -1, 5));
   t.status = 'closed'; t.real = real; t.closedAt = Date.now(); t.src = src; save();
   toast(t.name + ' selesai: ' + pct(real) + (t.pred != null ? ', perkiraan ' + pct(t.pred) : ''));
+}
+
+/* ---------- LAPORAN BULANAN: kalender untung-rugi yang bisa dibagikan sebagai gambar ---------- */
+const BG = 'lpp.bg', DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const R = { src: 'nyata', y: 0, m: 0, items: [], bg: null };
+const krp = (x, plus) => { const a = Math.abs(x), n = a >= 1e9 ? nf(a / 1e9, 2) + ' M' : a >= 1e6 ? nf(a / 1e6, a >= 1e8 ? 0 : 1) + ' jt' : a >= 1e3 ? nf(a / 1e3) + ' rb' : nf(a); return (x < 0 ? '-' : plus && x > 0 ? '+' : '') + n; };
+/* tiap item: t = waktu tutup (ms), v = untung-rugi rupiah, dep = modal posisi rupiah */
+async function repItems(from, to) {
+  const k = S.settings.kurs, own = S.tracked.filter(t => t.status === 'closed' && t.real != null).map(t => ({ t: t.closedAt, v: t.real * t.size * rate(), dep: t.size * rate() }));
+  let x;
+  if (R.src === 'latihan') { x = S.log.filter(l => l.kind === 'latihan' && l.status === 'done' && l.alloc).map(l => ({ t: l.t0 + l.H * DAY, v: l.real * l.alloc * rate(), dep: l.alloc * rate() })); R.note = 'LATIHAN, BUKAN UANG ASLI'; }
+  else if (A.validAddr(S.settings.wallet)) { x = (await A.closedSince(S.settings.wallet, from, S.settings.mode)).map(p => ({ t: p.t, v: p.usd * k, dep: p.dep * k })); R.note = 'Uang asli, dibaca dari wallet'; }
+  else { x = own; R.note = 'Uang asli, dicatat manual'; }
+  return x.filter(p => p.t >= from && p.t < to);
+}
+function repDraw(cv) {
+  const first = new Date(R.y, R.m, 1), n = new Date(R.y, R.m + 1, 0).getDate(), off = first.getDay(), rows = Math.ceil((off + n) / 7), W = 1080, P = 46, G = 8, cw = (W - 2 * P - 6 * G) / 7, ch = 116, top = 262, H = top + rows * (ch + G) + 168;
+  const day = Array.from({ length: n + 1 }, () => null); R.items.forEach(p => { const d = new Date(p.t).getDate(); day[d] = (day[d] || 0) + p.v; });
+  const val = day.filter(v => v != null), sum = R.items.reduce((s, p) => s + p.v, 0), dep = R.items.reduce((s, p) => s + p.dep, 0), win = R.items.filter(p => p.v > 0).length, mx = Math.max(1, ...val.map(Math.abs));
+  const sans = '"Schibsted Grotesk",system-ui,sans-serif', mono = '"IBM Plex Mono",ui-monospace,monospace', UP = '#5fd49a', DN = '#ff8f8c', INK = '#eef6f8', MUT = '#a9bec7';
+  cv.width = W; cv.height = H; const c = cv.getContext('2d'), T = (s, x, y, f, col, al) => { c.font = f; c.fillStyle = col; c.textAlign = al || 'left'; c.fillText(s, x, y); };
+  c.fillStyle = '#0d1a20'; c.fillRect(0, 0, W, H);
+  if (R.bg) { const z = Math.max(W / R.bg.width, H / R.bg.height); c.drawImage(R.bg, (W - R.bg.width * z) / 2, (H - R.bg.height * z) / 2, R.bg.width * z, R.bg.height * z); c.fillStyle = 'rgba(13,26,32,.66)'; c.fillRect(0, 0, W, H); }
+  T(first.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }), P, 92, '800 50px ' + sans, INK);
+  if (R.src === 'latihan') { c.font = '700 24px ' + sans; const w = c.measureText(R.note).width; c.fillStyle = '#e3b255'; c.beginPath(); c.roundRect(P, 116, w + 28, 40, 8); c.fill(); T(R.note, P + 14, 145, '700 24px ' + sans, '#2b1d02'); } else T(R.note, P, 142, '500 26px ' + sans, MUT);
+  T((sum < 0 ? '-' : sum > 0 ? '+' : '') + 'Rp' + krp(Math.abs(sum)), W - P, 92, '600 56px ' + mono, sum < 0 ? DN : sum > 0 ? UP : INK, 'right');
+  T(val.filter(v => v > 0).length + ' hari untung, ' + val.filter(v => v < 0).length + ' hari rugi', W - P, 142, '500 26px ' + sans, MUT, 'right');
+  DAYS.forEach((d, i) => T(d, P + i * (cw + G) + cw / 2, 232, '600 24px ' + sans, MUT, 'center'));
+  for (let d = 1; d <= n; d++) {
+    const i = off + d - 1, x = P + i % 7 * (cw + G), y = top + Math.floor(i / 7) * (ch + G), v = day[d];
+    c.fillStyle = v == null || v === 0 ? 'rgba(190,215,225,.10)' : (v > 0 ? 'rgba(38,150,96,' : 'rgba(196,58,62,') + (0.35 + 0.55 * Math.sqrt(Math.abs(v) / mx)).toFixed(2) + ')';
+    c.beginPath(); c.roundRect(x, y, cw, ch, 10); c.fill();
+    T(String(d), x + 12, y + 34, '600 24px ' + sans, v == null ? MUT : INK);
+    if (v != null) T(krp(v, true), x + cw - 11, y + ch - 18, '600 27px ' + mono, '#ffffff', 'right');
+  }
+  const y = top + rows * (ch + G) + 46, op = R.src === 'nyata' && A.validAddr(S.settings.wallet) ? S.wallet.open.reduce((s, p) => s + p.pnl, 0) * S.settings.kurs : null;
+  T(R.items.length + ' posisi ditutup, ' + (R.items.length ? nf(win / R.items.length * 100) : 0) + '% untung' + (dep > 0 ? ', hasil ' + pct(sum / dep, 2) + ' dari total yang dipasang' : ''), P, y, '500 27px ' + sans, INK);
+  T(op != null ? 'Posisi yang belum ditutup: ' + (op ? krp(op, true) : '0') : 'Modal di aplikasi: Rp' + krp(S.settings.capRp), P, y + 42, '500 27px ' + sans, MUT);
+  T('Pemandu LP', W - P, y + 84, '600 24px ' + sans, MUT, 'right');
+  cv.setAttribute('aria-label', 'Laporan ' + first.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }) + ', ' + R.note + ', total ' + krp(sum, true) + ' rupiah dari ' + R.items.length + ' posisi');
+}
+async function repShow() {
+  const seg = [['nyata', 'Uang asli'], ['latihan', 'Latihan']].map(x => '<button type="button" data-act="rep-src" data-k="' + x[0] + '" aria-pressed="' + (R.src === x[0]) + '">' + x[1] + '</button>').join('');
+  const h = '<div class="seg" role="group" aria-label="Sumber">' + seg + '</div><div class="row"><button class="btn small" data-act="rep-nav" data-d="-1">Bulan lalu</button><button class="btn small" data-act="rep-nav" data-d="1">Bulan berikut</button></div><canvas id="rep-cv" class="repcv" role="img"></canvas><p class="hint" id="rep-st" role="status">Menghitung…</p>' +
+    '<div class="actions"><button class="btn primary" data-act="rep-share">Bagikan gambar</button><label class="btn filebtn">Ganti latar<input id="rep-bg" type="file" accept="image/*" hidden></label>' + (R.bg ? '<button class="btn ghost" data-act="rep-nobg">Hapus latar</button>' : '') + '</div>';
+  if ($('sheet').hidden) openSheet('Laporan bulanan', h); else $('sheet-body').innerHTML = h;
+  const me = R.run = {}; R.items = []; repDraw($('rep-cv')); let msg = '';
+  try { if (!S.sol) await loadSol(); const it = await repItems(new Date(R.y, R.m, 1).getTime(), new Date(R.y, R.m + 1, 1).getTime()); if (R.run !== me) return; R.items = it; if (!it.length) msg = 'Belum ada posisi yang ditutup di bulan ini.' + (R.src === 'nyata' && !A.validAddr(S.settings.wallet) ? ' Hubungkan wallet di tab Posisi supaya terisi otomatis.' : ''); }
+  catch (e) { if (R.run !== me) return; msg = 'Gagal membaca data: ' + e.message; }
+  try { await Promise.all(['800 50px "Schibsted Grotesk"', '600 27px "IBM Plex Mono"'].map(f => document.fonts.load(f))); } catch (e) { }
+  if (R.run !== me || !$('rep-cv')) return; repDraw($('rep-cv')); $('rep-st').textContent = msg;
+}
+function repBg(url) { return new Promise(ok => { const i = new Image(); i.onload = () => { R.bg = i; ok(i); }; i.onerror = () => ok(null); i.src = url; }); }
+async function repPick(file) {
+  const u = URL.createObjectURL(file), i = await repBg(u); if (!i) { toast('Gambar tidak bisa dibuka.'); return; }
+  const z = Math.min(1, 1080 / Math.max(i.width, i.height)), cv = document.createElement('canvas'); cv.width = i.width * z; cv.height = i.height * z; cv.getContext('2d').drawImage(i, 0, 0, cv.width, cv.height);
+  const d = cv.toDataURL('image/jpeg', 0.75); await repBg(d); URL.revokeObjectURL(u);
+  try { localStorage.setItem(BG, d); } catch (e) { toast('Latar dipakai, tapi tidak muat disimpan.'); }
+  repShow();
+}
+function repShare() {
+  $('rep-cv').toBlob(async b => {
+    const f = new File([b], 'laporan-lp-' + R.y + '-' + String(R.m + 1).padStart(2, '0') + (R.src === 'latihan' ? '-latihan' : '') + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }, 'image/png');
 }
 
 /* ---------- AKURASI ---------- */
@@ -586,6 +653,11 @@ const ACT = {
   pick: b => openPool(b.dataset.addr),
   log: b => logPick(b.dataset.addr, b.dataset.k),
   walk: () => doWalk(),
+  rep: async () => { const d = new Date(); R.y = d.getFullYear(); R.m = d.getMonth(); if (!R.bg) { let u = null; try { u = localStorage.getItem(BG); } catch (e) { } if (u) await repBg(u); } repShow(); },
+  'rep-src': b => { R.src = b.dataset.k; repShow(); },
+  'rep-nav': b => { const d = new Date(R.y, R.m + (+b.dataset.d), 1); if (d > new Date()) return; R.y = d.getFullYear(); R.m = d.getMonth(); repShow(); },
+  'rep-nobg': () => { R.bg = null; try { localStorage.removeItem(BG); } catch (e) { } repShow(); },
+  'rep-share': () => repShare(),
   'lat-del': b => { S.log = S.log.filter(l => l.id !== b.dataset.id); save(); renderPos(); },
   'lat-close': b => {
     const l = S.log.find(x => x.id === b.dataset.id), v = numIn('lm-' + b.dataset.id); if (!l) return;
@@ -650,6 +722,7 @@ document.addEventListener('click', e => {
   const f = ACT[b.dataset.act]; if (f) f(b);
 });
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'rep-bg' && e.target.files[0]) repPick(e.target.files[0]);
   if (e.target && e.target.id === 'imp' && e.target.files && e.target.files[0]) {
     const rd = new FileReader();
     rd.onload = () => {

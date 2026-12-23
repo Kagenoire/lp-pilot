@@ -219,8 +219,19 @@ async function closedPositions(wallet, days, mode) {
     };
   });
 }
+/* hasil per posisi yang sudah ditutup sejak waktu tertentu (ms), untuk laporan bulanan */
+async function closedSince(wallet, from, mode) {
+  const ms = t => { t = num(t); return t > 0 && t < 1e12 ? t * 1000 : t; }, days = Math.min(365, Math.ceil((Date.now() - from) / 864e5) + 1), pools = [], out = [];
+  for (let page = 1, more = true; more && page <= 10; page++) { const j = await meteora('/portfolio?' + q({ user: wallet, page, page_size: 50, days_back: days }), mode); pools.push(...(j.pools || [])); more = !!j.hasNext; }
+  for (const p of pools) for (let page = 1, more = true; more && page <= 10; page++) {
+    const j = await meteora('/positions/' + encodeURIComponent(p.poolAddress) + '/pnl?' + q({ user: wallet, status: 'closed', page, page_size: 100 }), mode);
+    (j.positions || []).forEach(x => { const t = ms(x.closedAt); if (t >= from) out.push({ t, usd: num(x.pnlUsd), dep: num(x.allTimeDeposits && x.allTimeDeposits.total && x.allTimeDeposits.total.usd) }); });
+    more = !!j.hasNext;
+  }
+  return out;
+}
 const validAddr = a => typeof a === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a.trim());
 
-root.LPAPI = { isMemeLike, BASE, SOL, QUOTES, normPool, fetchPools, fetchMemePools, fetchPool, fetchCandles, candles, loadDaily, rpcAny, checkToken, solBalance, openPositions, closedPositions, validAddr, meteora, rpc, sleep };
+root.LPAPI = { isMemeLike, BASE, SOL, QUOTES, normPool, fetchPools, fetchMemePools, fetchPool, fetchCandles, candles, loadDaily, rpcAny, checkToken, solBalance, openPositions, closedPositions, closedSince, validAddr, meteora, rpc, sleep };
 if (typeof module !== 'undefined' && module.exports) module.exports = root.LPAPI;
 })(typeof window !== 'undefined' ? window : globalThis);
