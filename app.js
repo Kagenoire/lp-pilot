@@ -13,7 +13,7 @@ const DAY = 864e5, MIN_EDGE = 0.003;                               // perkiraan 
 function defState() {
   return {
     settings: { wallet: '', rpc: 'https://api.mainnet-beta.solana.com', mode: 'auto', appetite: 'seimbang', minTvl: 100000, memeH: 24, H: 3, capRp: 500000, kurs: 18400 },
-    learner: E.newLearner(), tracked: [], log: [], sol: null, sig: null, walk: {}, wallet: { bal: null, t: 0, open: [], closed: [], err: null }, sec: {}
+    learner: E.newLearner(), tracked: [], log: [], paper: null, sol: null, sig: null, walk: {}, wallet: { bal: null, t: 0, open: [], closed: [], err: null }, sec: {}
   };
 }
 /* simpanan versi lama tetap dibaca: posisi, latihan LP Army, wallet, dan pengaturan tidak hilang */
@@ -28,6 +28,10 @@ function load() {
       s.log = (Array.isArray(j.practice) ? j.practice : []).map(x => ({ id: x.id, kind: 'latihan', manual: true, addr: x.addr, name: x.name, strat: x.strat, half: x.half, t0: x.t0, H: (x.H || 168) / 24, pred: { mean: x.mean, p10: x.p10, pWin: x.win }, status: x.status === 'done' ? 'done' : 'open', real: x.real }));
       s.notice = 1;
     }
+    if (!s.paper && s.sol) {                                    // latihan yang sudah berjalan sebelum ada saldo ikut dihitung
+      const l = s.log.filter(x => x.kind === 'latihan' && !x.manual && x.alloc), r = s.sol.usd * s.settings.kurs;
+      if (l.length) { s.paper = { id: 's1', rp: s.settings.capRp, sol: s.settings.capRp / r, t0: Math.min(...l.map(x => x.t0)) }; l.forEach(x => { x.pid = 's1'; }); }
+    }
     delete s.practice; delete s.lastScan; delete s.solPool; delete s.autoT; delete s.autoBt;
     return s;
   } catch (e) { return defState(); }
@@ -40,7 +44,7 @@ let busy = false, sigRes = null;       // hasil pemindaian lengkap di memori
 const short = a => a ? a.slice(0, 4) + '…' + a.slice(-4) : '';
 const rate = () => S.sol ? S.sol.usd * S.settings.kurs : 0;                    // rupiah per SOL
 const capital = () => rate() ? S.settings.capRp / rate() : 0.5;
-const rp = x => (x < 0 ? '-' : '') + 'Rp' + nf(Math.round(Math.abs(x) * rate() / 100) * 100);
+const idr = x => (x < 0 ? '-' : '') + 'Rp' + nf(Math.round(Math.abs(x) / 100) * 100), rp = x => idr(x * rate());   // idr: rupiah, rp: SOL ke rupiah
 const hari = H => H + ' hari';
 const jam = t => new Date(t).toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const price = x => Number(x.toPrecision(5)).toLocaleString('en-US', { maximumFractionDigits: 12, useGrouping: false });   // titik, sesuai kolom isian Meteora
@@ -111,6 +115,7 @@ function go(v) {
   document.querySelectorAll('[data-view]').forEach(s => { s.hidden = s.dataset.view !== v; });
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', String(b.dataset.v === v)));
   $('title').textContent = TITLES[v]; window.scrollTo(0, 0);
+  if (v === 'pos') settle();
   if (!busy) ({ sig: renderSig, meme: renderMemePools, pos: renderPos, acc: renderAcc, set: renderSet })[v]();
 }
 function openSheet(title, html) {
@@ -126,9 +131,10 @@ function closeSheet(fromPop) {
 window.addEventListener('popstate', () => closeSheet(true));
 
 /* ---------- SINYAL ---------- */
+const scored = l => l.status === 'done' && !l.manual && !l.early && l.pred.p90 != null;
 /* belajar dari kesalahan: kalau perkiraan selama ini terlalu manis, angka berikutnya diperketat. Tidak pernah dilonggarkan otomatis. */
 function bias(H) {
-  const x = S.log.filter(l => l.status === 'done' && l.H === H && !l.manual), e = x.reduce((s, l) => s + l.real - l.pred.mean, 0);
+  const x = S.log.filter(l => scored(l) && l.H === H), e = x.reduce((s, l) => s + l.real - l.pred.mean, 0);
   return clamp(e / (x.length + 20), -0.05, 0);
 }
 const rpc = (m, p) => A.rpcAny(S.settings.rpc, m, p);
@@ -211,13 +217,14 @@ function whyHTML(r) {
   return '<details><summary>Kenapa?</summary><ul class="rows">' + li('Fee masuk' + (r.ev.wReal ? '' : ' (tebakan)'), c.fee) + li('Rugi harga dan ongkos', -c.out) + li('Sisa', c.net) + '</ul></details>';
 }
 function advice() {
-  const d = S.log.filter(l => l.status === 'done' && !l.manual && l.pred.p90 != null), y = d.length ? score(d).yes : null;
+  const d = S.log.filter(scored), y = d.length ? score(d).yes : null;
   return d.length < 30 ? 'Baru ' + d.length + ' dari 30 hasil latihan. Jangan dulu.' : y && y.m > 0 ? 'Mulai kecil, pakai uang yang siap hilang.' : 'Rapor belum untung. Latihan dulu.';
 }
 function renderSig() {
   const H = S.settings.H, R = sigRes && sigRes.H === H ? sigRes : null, items = R ? R.items.filter(r => r.ev && r.ev.best) : [];
   let h = '';
   if (S.notice) h += '<div class="panel"><div class="row"><span>Versi baru. Catatan lamamu aman.</span><button class="btn small" data-act="notice-ok">Oke</button></div></div>';
+  if (balance()) h += '<button class="btn saldo" data-act="pos"><span>Saldo latihan</span><b class="num" id="saldo">' + idr(balance().rp) + '</b></button>';
   h += '<div class="panel"><div class="grid"><label class="f"><span class="lab">Modal (Rp)</span><input id="cap-rp" type="text" inputmode="numeric" autocomplete="off" value="' + nf(S.settings.capRp) + '"></label>' +
     '<div class="f"><span class="lab">Lama posisi</span><div class="seg" role="group" aria-label="Lama posisi">' + M.HS.map(x => '<button type="button" data-act="hz" data-h="' + x + '" aria-pressed="' + (x === H) + '">' + hari(x) + '</button>').join('') + '</div></div></div>' +
     '<button class="btn primary" data-act="scan"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Sedang memindai…' : 'Cari sinyal') + '</button><p class="hint" id="scan-status" role="status"></p></div>';
@@ -265,38 +272,64 @@ function logAuto() {
 }
 function logPick(addr, kind) {
   const r = sigRes && sigRes.items.find(x => x.P.addr === addr); if (!r) return;
-  if (kind === 'latihan') S.log.push(entryOf(r, 'latihan'));
+  if (kind === 'latihan') {
+    if (!S.paper) S.paper = { id: 's' + Date.now().toString(36), rp: S.settings.capRp, sol: capital(), t0: Date.now() };
+    const l = entryOf(r, 'latihan'), b = balance(), rent = r.ev.best.rent;
+    l.pid = S.paper.id; l.rent = rent; l.alloc = Math.min(l.alloc * b.sol / capital(), b.sol - b.used - rent - 0.01);   // ukuran ikut saldo, jadi untung ikut diputar
+    if (l.alloc < 0.02) { toast('Saldo latihan lagi terpakai. Tunggu ada yang selesai.'); return; }
+    S.log.push(l);
+  }
   else S.tracked.push({ id: 't' + Date.now().toString(36), addr, name: r.P.name, openedAt: Date.now(), size: r.ev.best.alloc, strat: r.ev.best.plan.strat, half: r.ev.best.plan.half, H: r.ev.H * 24, pred: r.mean, status: 'planned' });
   save(); closeSheet(); go('pos');
   toast(kind === 'latihan' ? 'Latihan jalan. Balik lagi ' + hari(r.ev.H) + ' lagi.' : 'Dicatat.');
 }
+/* hasil bersih sebuah catatan sampai waktu end (ms), dari harga dan volume asli */
+async function valueOf(l, end) {
+  const a = Math.floor(l.t0 / 1000), b = Math.floor(end / 1000), mode = S.settings.mode, usd = l.P.s.usdq;
+  const [c, sc] = await Promise.all([A.candles(l.P, '1h', a, b, mode), usd || l.kind === 'latihan' ? A.candles({ addr: SOLPOOL }, '1h', a, b, mode) : []]);
+  const w = c.filter(x => x.t >= a - 1800 && x.t < b), z = sc[sc.length - 1]; if (!w.length || (usd && !z)) return null;
+  return { v: M.realize(l.P, M.mkPlan(l.strat, l.half), w, l.p0, l.P.W, usd ? z.close / sc[0].open : null) - (l.pid ? M.TX / l.alloc : 0), rate: z ? z.close * S.settings.kurs : rate() };
+}
+const finish = (l, r, t) => { l.real = r.v; l.rate = r.rate; l.tc = t; l.status = 'done'; delete l.P; delete l.now; };
 let settling = false;
 async function settle() {
-  const due = S.log.filter(l => l.status === 'open' && !l.manual && Date.now() >= l.t0 + l.H * DAY); if (!due.length || settling) return;
-  settling = true;
+  if (settling) return; settling = true;
   try {
-    await pmap(due.slice(0, 40), 3, async l => {
-      const a = Math.floor(l.t0 / 1000), b = a + l.H * 86400, w = (await A.candles(l.P, '1h', a, b, S.settings.mode)).filter(c => c.t >= a - 1800 && c.t < b);
-      if (!w.length) { if (Date.now() > l.t0 + (l.H + 7) * DAY) l.status = 'hilang'; return; }
-      let solR = null; if (l.P.s.usdq) { const s = await A.candles({ addr: SOLPOOL }, '1h', a, b, S.settings.mode); if (!s.length) return; solR = s[s.length - 1].close / s[0].open; }
-      l.real = M.realize(l.P, M.mkPlan(l.strat, l.half), w, l.p0, l.P.W, solR); l.status = 'done'; delete l.P;
-    });
-    save(); if (view === 'acc') renderAcc(); if (view === 'pos') renderPos();
+    const t = Date.now(), end = l => l.t0 + l.H * DAY, open = S.log.filter(l => l.status === 'open' && !l.manual), due = open.filter(l => t >= end(l)).slice(0, 40), run = open.filter(l => l.pid && t < end(l));
+    if ((due.length || run.length || S.paper) && (!S.sol || t - S.sol.t > 6e5)) await loadSol().catch(() => { });
+    await pmap(due, 3, async l => { const r = await valueOf(l, end(l)); if (r) finish(l, r, end(l)); else if (t > end(l) + 7 * DAY) l.status = 'hilang'; });
+    await pmap(run, 3, async l => { const r = await valueOf(l, t); if (r) l.now = r.v; });
+    save(); if (view === 'acc' && !busy) renderAcc(); if (view === 'pos') renderPos(); if ($('saldo')) $('saldo').textContent = idr(balance() ? balance().rp : 0);
   } finally { settling = false; }
+}
+/* saldo latihan dalam SOL (hasil selesai + yang masih jalan), ditampilkan dalam rupiah dengan harga SOL sekarang */
+function balance() {
+  const p = S.paper; if (!p || !rate()) return null;
+  const my = S.log.filter(l => l.pid === p.id), done = my.filter(l => l.status === 'done').sort((a, b) => a.tc - b.tc), open = my.filter(l => l.status === 'open');
+  let x = p.sol; const pts = [p.rp]; done.forEach(l => { x += l.real * l.alloc; pts.push(x * l.rate); });
+  open.forEach(l => { x += (l.now || 0) * l.alloc; }); pts.push(x * rate());
+  return { sol: x, rp: x * rate(), pnl: (x - p.sol) * rate(), px: p.sol * rate() - p.rp, used: open.reduce((s, l) => s + l.alloc + (l.rent || 0), 0), pts };
+}
+function balanceHTML() {
+  const b = balance(); if (!b) return '';
+  const lo = Math.min(...b.pts), hi = Math.max(...b.pts), X = i => 6 + i / (b.pts.length - 1) * 308, Y = v => hi > lo ? 54 - (v - lo) / (hi - lo) * 44 : 32, n = b.pts.length - 1;
+  return '<div class="panel"><div class="row"><h3>Saldo latihan</h3><button class="btn small ghost" data-act="paper-reset">Mulai ulang</button></div><div class="sum"><b class="num">' + idr(b.rp) + '</b><span class="' + sg(b.rp / S.paper.rp - 1) + '">' + pct(b.rp / S.paper.rp - 1) + '</span></div>' +
+    '<svg viewBox="0 0 320 64" role="img" aria-label="Saldo dari ' + idr(S.paper.rp) + ' jadi ' + idr(b.rp) + '"><line class="base" x1="6" x2="314" y1="' + Y(S.paper.rp).toFixed(1) + '" y2="' + Y(S.paper.rp).toFixed(1) + '" stroke-dasharray="3 4"/><polyline class="ln" points="' + b.pts.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ') + '"/><circle cx="' + X(n) + '" cy="' + Y(b.pts[n]).toFixed(1) + '" r="4.5" fill="var(--accent)"/></svg>' +
+    '<ul class="rows">' + [['Mulai', S.paper.rp, 0], ['Hasil latihan', b.pnl, 1], ['Harga SOL berubah', b.px, 1]].map(x => '<li class="fr2"><span>' + x[0] + '</span><b class="num ' + (x[2] ? sg(x[1] / S.paper.rp) : '') + '">' + (x[2] && x[1] > 0 ? '+' : '') + idr(x[1]) + '</b></li>').join('') + '</ul></div>';
 }
 
 /* ---------- POSISI ---------- */
 function renderPos() {
   const w = S.settings.wallet, ok = A.validAddr(w), wl = S.wallet; let h = '';
   const lat = S.log.filter(l => l.kind === 'latihan').slice().reverse();
-  h += '<button class="btn" data-act="rep">Laporan bulanan</button>';
+  h += balanceHTML() + '<button class="btn" data-act="rep">Laporan bulanan</button>';
   h += '<h4>Latihan</h4>';
   if (!lat.length) h += '<p class="note">Belum ada. Mulai dari tab Sinyal.</p>';
   else h += '<ul class="rows">' + lat.slice(0, 20).map(l => {
     const left = l.t0 + l.H * DAY - Date.now(), st = l.status === 'done' ? 'Selesai' : l.status === 'hilang' ? 'Data hilang' : left > 0 ? 'Sisa ' + (left > DAY ? nf(left / DAY, 1) + ' hari' : nf(Math.ceil(left / 36e5)) + ' jam') : 'Menunggu dihitung';
-    return '<li class="fr3"><div class="row"><div><b>' + esc(l.name) + '</b><div class="hint">' + 'Perkiraan ' + pct(l.pred.mean) + '</div></div><div class="right"><span class="pill ' + (l.status === 'done' ? 'ok' : 'warn') + '">' + st + '</span>' + (l.real != null ? '<div class="num ' + sg(l.real) + '"><b>' + pct(l.real) + '</b></div>' : '') + '</div></div>' +
+    return '<li class="fr3"><div class="row"><div><b>' + esc(l.name) + '</b><div class="hint">' + 'Perkiraan ' + pct(l.pred.mean) + '</div></div><div class="right"><span class="pill ' + (l.status === 'done' ? 'ok' : 'warn') + '">' + st + '</span>' + (l.real != null || l.now != null ? '<div class="num ' + sg(l.real != null ? l.real : l.now) + '"><b>' + pct(l.real != null ? l.real : l.now) + '</b></div>' : '') + '</div></div>' +
       (l.manual && l.status === 'open' ? '<div class="row2"><input id="lm-' + esc(l.id) + '" type="text" inputmode="decimal" autocomplete="off" placeholder="Hasil akhir (%)" aria-label="Hasil akhir dalam persen"><button class="btn small" data-act="lat-close" data-id="' + esc(l.id) + '">Catat hasil</button></div>' : '') +
-      (l.status === 'open' ? '<button class="btn small ghost" data-act="lat-del" data-id="' + esc(l.id) + '">Hapus</button>' : '') + '</li>';
+      (l.status === 'open' && l.pid ? '<button class="btn small ghost" data-act="lat-now" data-id="' + esc(l.id) + '">Tutup sekarang</button>' : l.status === 'open' ? '<button class="btn small ghost" data-act="lat-del" data-id="' + esc(l.id) + '">Hapus</button>' : '') + '</li>';
   }).join('') + '</ul>';
   h += '<h4>Uang asli</h4>';
   const tr = S.tracked.slice().reverse();
@@ -356,7 +389,7 @@ const krp = (x, plus) => { const a = Math.abs(x), n = a >= 1e9 ? nf(a / 1e9, 2) 
 async function repItems(from, to) {
   const k = S.settings.kurs, own = S.tracked.filter(t => t.status === 'closed' && t.real != null).map(t => ({ t: t.closedAt, v: t.real * t.size * rate(), dep: t.size * rate() }));
   let x;
-  if (R.src === 'latihan') { x = S.log.filter(l => l.kind === 'latihan' && l.status === 'done' && l.alloc).map(l => ({ t: l.t0 + l.H * DAY, v: l.real * l.alloc * rate(), dep: l.alloc * rate() })); R.note = 'LATIHAN, BUKAN UANG ASLI'; }
+  if (R.src === 'latihan') { x = S.log.filter(l => l.kind === 'latihan' && l.status === 'done' && l.alloc).map(l => ({ t: l.tc || l.t0 + l.H * DAY, v: l.real * l.alloc * (l.rate || rate()), dep: l.alloc * (l.rate || rate()) })); R.note = 'LATIHAN, BUKAN UANG ASLI'; }
   else if (A.validAddr(S.settings.wallet)) { x = (await A.closedSince(S.settings.wallet, from, S.settings.mode)).map(p => ({ t: p.t, v: p.usd * k, dep: p.dep * k })); R.note = 'Uang asli, dibaca dari wallet'; }
   else { x = own; R.note = 'Uang asli, dicatat manual'; }
   return x.filter(p => p.t >= from && p.t < to);
@@ -424,7 +457,7 @@ const scoreHTML = s => '<dl class="kv"><div><dt>Rata-rata meleset</dt><dd>' + nf
   '<div><dt>Perkiraan rata-rata</dt><dd>' + pct(s.pred) + '</dd></div><div><dt>Kenyataan rata-rata</dt><dd>' + pct(s.real) + '</dd></div><div><dt>Peluang untung diperkirakan</dt><dd>' + nf(s.pw * 100) + '%</dd></div><div><dt>Yang benar untung</dt><dd>' + nf(s.win * 100) + '%</dd></div>' +
   '<div><dt>Saat dibilang layak</dt><dd class="' + (s.yes ? sg(s.yes.m) : '') + '">' + (s.yes ? pct(s.yes.m) + ' <small>dari ' + s.yes.n + '</small>' : '-') + '</dd></div><div><dt>Saat ditolak</dt><dd class="' + (s.no ? sg(s.no.m) : '') + '">' + (s.no ? pct(s.no.m) + ' <small>dari ' + s.no.n + '</small>' : '-') + '</dd></div></dl>';
 function renderAcc() {
-  const done = S.log.filter(l => l.status === 'done' && !l.manual && l.pred.p90 != null), open = S.log.filter(l => l.status === 'open' && !l.manual).length, H = S.settings.H, wk = S.walk[H];
+  const done = S.log.filter(scored), open = S.log.filter(l => l.status === 'open' && !l.manual).length, H = S.settings.H, wk = S.walk[H];
   const sc = done.length ? score(done) : null, big = (t, x) => '<div><span class="k">' + t + '</span><b class="num ' + (x == null ? '' : sg(x)) + '">' + (x == null ? '-' : pct(x)) + '</b></div>';
   let h = '<div class="panel"><div class="row"><h3>Hasil latihan</h3><b class="num">' + done.length + '/30</b></div><div class="prog"><i style="width:' + Math.min(100, done.length / 0.3) + '%"></i></div>' +
     (sc ? '<div class="stats3">' + big('Saat hijau', sc.yes && sc.yes.m) + big('Saat ditolak', sc.no && sc.no.m) + '</div>' : '<p class="note">' + (open ? open + ' sedang jalan. Balik lagi nanti.' : 'Mulai dari tab Sinyal.') + '</p>') + (done.length ? '<p class="advice">' + advice() + '</p>' : '') + '</div>';
@@ -663,6 +696,17 @@ const ACT = {
   pick: b => openPool(b.dataset.addr),
   log: b => logPick(b.dataset.addr, b.dataset.k),
   walk: () => doWalk(),
+  pos: () => go('pos'),
+  'lat-now': async b => {
+    const l = S.log.find(x => x.id === b.dataset.id); if (!l || l.status !== 'open') return; b.disabled = true;
+    const t = Date.now(), r = await valueOf(l, t).catch(() => null); if (l.status !== 'open') return;
+    if (!r) { b.disabled = false; toast('Harga belum terbaca. Coba lagi sebentar.'); return; }
+    finish(l, r, t); l.early = true; save(); renderPos(); toast('Ditutup: ' + pct(l.real));
+  },
+  'paper-reset': b => {
+    if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.textContent = 'Yakin?'; setTimeout(() => { b.dataset.arm = ''; b.textContent = 'Mulai ulang'; }, 4000); return; }
+    S.log = S.log.filter(l => !(l.pid && l.status === 'open')); S.paper = null; save(); renderPos(); toast('Saldo direset ke ' + nf(S.settings.capRp) + ' saat latihan berikutnya.');
+  },
   guide: () => openSheet('Cara pakai', guideHTML()),
   rep: async () => { const d = new Date(); R.y = d.getFullYear(); R.m = d.getMonth(); if (!R.bg) { let u = null; try { u = localStorage.getItem(BG); } catch (e) { } if (u) await repBg(u); } repShow(); },
   'rep-src': b => { R.src = b.dataset.k; repShow(); },
